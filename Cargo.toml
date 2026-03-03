@@ -1,0 +1,22 @@
+[package]
+name = "trade-lang"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "trade-lang"
+path = "src/main.rs"
+
+[[example]]
+name = "parse_file"
+path = "examples/parse_file.rs"
+
+[lib]
+name = "trade_lang"
+path = "src/lib.rs"
+
+[build-dependencies]
+lalrpop = "0.23.0"
+
+[dependencies]
+lalrpop-util = { version = "0.21.0", features = ["lexer", "unicode"] }

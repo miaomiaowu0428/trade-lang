@@ -1,0 +1,307 @@
+// Trade-Lang V5.2 Grammar - Simplified
+use std::collections::HashMap;
+use crate::ast::*;
+
+grammar;
+
+// ========== 顶层 Strategy ==========
+
+pub Strategy: Strategy = {
+    "strategy" <name:String> "{" 
+        <version:VersionLine>
+        <desc:DescLine?>
+        <vars:VarsBlock> 
+        <trigger:TriggerBlock> 
+        <buy:BuyBlock> 
+        <sell:SellBlock> 
+    "}" => Strategy {
+        name,
+        metadata: StrategyMeta {
+            version,
+            description: desc,
+        },
+        vars,
+        trigger,
+        buy,
+        sell,
+    }
+}
+
+VersionLine = "version" "=" <String>;
+DescLine = "description" "=" <String>;
+
+// ========== Vars Block ==========
+
+VarsBlock: VarsBlock = {
+    "vars" "{" <v:VarDecl*> "}" => VarsBlock { vars: v }
+}
+
+VarDecl: VarDecl = {
+    <name:Ident> ":" <t:VarType> ";" => VarDecl { 
+        name, 
+        var_type: t 
+    }
+}
+
+VarType: VarType = {
+    "Price" => VarType::Price,
+    "Amount" => VarType::Amount,
+    "Duration" => VarType::Duration,
+    "TimePoint" => VarType::TimePoint,
+    "Percent" => VarType::Percent,
+    "Count" => VarType::Count,
+}
+
+// ========== Trigger Block (简化版) ==========
+
+TriggerBlock: Trigger = {
+    "trigger" ":" <Trigger>
+}
+
+Trigger: Trigger = {
+    "AddressFollow" "{" 
+        "addresses" "=" <addrs:StringList>
+        "threshold" "=" <t:Num>
+        "in_create_slot" "=" <b:Bool>
+        <prog:("program" "=" <String>)?>
+    "}" => Trigger::AddressFollow(AddressFollowConfig {
+        addresses: addrs,
+        threshold: t as u32,
+        in_create_slot: b,
+        program: prog,
+    }),
+    
+    "TokenCreate" "{" 
+        "program" "=" <prog:String>
+    "}" => Trigger::TokenCreate(TokenCreateConfig {
+        program: prog,
+        filters: HashMap::new(),
+    }),
+}
+
+// ========== Buy Block ==========
+
+BuyBlock: BuyConfig = {
+    "buy" ":" <BuyConfig>
+}
+
+BuyConfig: BuyConfig = {
+    "PumpBuy" "{" 
+        "amount" "=" <amt:SolValue>
+        "slippage" "=" <slip:PercentValue>
+        <retries:("max_retries" "=" <Num>)?>
+    "}" => BuyConfig::PumpBuy(PumpBuyConfig {
+        amount: amt,
+        slippage: slip,
+        max_retries: retries.map(|r| r as u32),
+    }),
+    
+    "JupiterBuy" "{" 
+        "amount" "=" <amt:SolValue>
+        "slippage" "=" <slip:PercentValue>
+    "}" => BuyConfig::JupiterBuy(JupiterBuyConfig {
+        amount: amt,
+        slippage: slip,
+    }),
+}
+
+// ========== Sell Block ==========
+
+SellBlock: Vec<SellRule> = {
+    "sell" ":" "[" <Comma<SellRule>> "]"
+}
+
+SellRule: SellRule = {
+    // 变量赋值
+    <var:Ident> "=" <expr:Expr> => SellRule::Assignment {
+        var_name: var,
+        value: expr,
+    },
+    
+    // OneOf[...]
+    "OneOf" "[" <branches:Comma<CondOp>> "]" => SellRule::OneOf { 
+        branches 
+    },
+    
+    // Condition => Operator
+    <c:Condition> "=>" <op:Operator> => SellRule::Simple {
+        condition: c,
+        operator: op,
+    },
+}
+
+CondOp: (Condition, Operator) = {
+    <c:Condition> "=>" <op:Operator> => (c, op)
+}
+
+// ========== Condition ==========
+
+Condition: Condition = {
+    <left:Expr> ">=" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Ge, right
+    },
+    <left:Expr> "<=" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Le, right
+    },
+    <left:Expr> ">" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Gt, right
+    },
+    <left:Expr> "<" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Lt, right
+    },
+    <left:Expr> "==" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Eq, right
+    },
+    <left:Expr> "!=" <right:Expr> => Condition::Compare {
+        left, op: CompareOp::Ne, right
+    },
+    
+    "timeout" "(" <d:DurationValue> ")" => Condition::Timeout(d),
+    "migrate" => Condition::Migrate,
+    "_" => Condition::Default,
+}
+
+// ========== DataExpr ==========
+
+Expr: DataExpr = {
+    <e:ExprSum> => e,
+}
+
+ExprSum: DataExpr = {
+    <l:ExprSum> "+" <r:ExprMul> => DataExpr::BinOp {
+        left: Box::new(l),
+        op: BinOp::Add,
+        right: Box::new(r),
+    },
+    <l:ExprSum> "-" <r:ExprMul> => DataExpr::BinOp {
+        left: Box::new(l),
+        op: BinOp::Sub,
+        right: Box::new(r),
+    },
+    ExprMul,
+}
+
+ExprMul: DataExpr = {
+    <l:ExprMul> "*" <r:ExprAtom> => DataExpr::BinOp {
+        left: Box::new(l),
+        op: BinOp::Mul,
+        right: Box::new(r),
+    },
+    <l:ExprMul> "/" <r:ExprAtom> => DataExpr::BinOp {
+        left: Box::new(l),
+        op: BinOp::Div,
+        right: Box::new(r),
+    },
+    ExprAtom,
+}
+
+ExprAtom: DataExpr = {
+    <n:Num> => DataExpr::Literal(Value::Number(n)),
+    "PumpPrice" => DataExpr::DataItem(DataItem::PumpPrice),
+    "PumpPoolSize" => DataExpr::DataItem(DataItem::PumpPoolSize),
+    "TopPrice" => DataExpr::DataItem(DataItem::TopPrice),
+    "entry" => DataExpr::DataItem(DataItem::Entry),
+    "RemainingBalance" => DataExpr::DataItem(DataItem::RemainingBalance),
+    "ElapsedTime" => DataExpr::DataItem(DataItem::ElapsedTime),
+    "CurrentTime" => DataExpr::DataItem(DataItem::CurrentTime),
+    "BuyTime" => DataExpr::DataItem(DataItem::BuyTime),
+    <i:Ident> => DataExpr::Var(i),
+    "(" <Expr> ")",
+}
+
+// ========== Operator ==========
+
+Operator: Operator = {
+    "Done" <e:SellExecutor> => Operator::Done { executor: e },
+    "Next" => Operator::Next,
+    <e:SellExecutor> => Operator::Sell { executor: e },
+}
+
+SellExecutor: SellExecutor = {
+    "PumpSell" "{" 
+        "amount" "=" <amt:AmountExpr>
+        <slip:("slippage" "=" <PercentValue>)?>
+    "}" => SellExecutor::PumpSell {
+        amount: amt,
+        slippage: slip,
+    },
+    
+    "PumpSwapSell" "{" 
+        "amount" "=" <amt:AmountExpr>
+    "}" => SellExecutor::PumpSwapSell {
+        amount: amt,
+    },
+    
+    "JupiterSell" "{" 
+        "amount" "=" <amt:AmountExpr>
+        <slip:("slippage" "=" <PercentValue>)?>
+    "}" => SellExecutor::JupiterSell {
+        amount: amt,
+        slippage: slip,
+    },
+}
+
+AmountExpr: AmountExpr = {
+    <p:PercentValue> => AmountExpr::Percent(p),
+    <e:Expr> => AmountExpr::DataExpr(e),
+}
+
+// ========== 值类型 ==========
+
+SolValue: Value = {
+    <n:Num> "SOL" => Value::Sol(n),
+}
+
+PercentValue: Percent = {
+    <n:Num> "%" => Percent::new(n),
+}
+
+DurationValue: Duration = {
+    <n:Num> "s" => Duration::from_seconds(n as u64),
+    <n:Num> "h" => Duration::from_seconds((n * 3600.0) as u64),
+}
+
+// ========== 工具规则 ==========
+
+StringList: Vec<String> = {
+    "[" <Comma<String>> "]"
+}
+
+Bool: bool = {
+    "true" => true,
+    "false" => false,
+}
+
+// 通用逗号分隔列表
+Comma<T>: Vec<T> = {
+    <v:(<T> ",")*> <e:T?> => match e {
+        None => v,
+        Some(e) => {
+            let mut v = v;
+            v.push(e);
+            v
+        }
+    }
+}
+
+// ========== 词法单元 ==========
+
+match {
+    r"\s+" => { },  // 跳过空白
+    r"//[^\n\r]*" => { },  // 单行注释
+    r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/" => { },  // 多行注释
+} else {
+    _
+}
+
+// Terminal 符号
+String: String = <s:r#""([^"\\]|\\.)*""#> => {
+    s[1..s.len()-1].to_string()
+};
+
+Num: f64 = <s:r"[0-9]+\.?[0-9]*"> => {
+    s.parse().unwrap()
+};
+
+Ident: String = <s:r"[a-zA-Z_][a-zA-Z0-9_]*"> => s.to_string();
+

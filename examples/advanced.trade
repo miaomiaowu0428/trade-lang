@@ -1,0 +1,45 @@
+// 复杂追随策略示例 - 支持变量赋值和OneOf
+strategy "advanced_follow" {
+    version = "1.0.0"
+    description = "Advanced follow strategy with batch selling"
+    
+    vars {
+        fetch_count: Count;
+        peak_price: Price;
+        batches: Count;
+    }
+    
+    trigger: AddressFollow {
+        addresses = ["addr1", "addr2", "addr3", "addr4"]
+        threshold = 3
+        in_create_slot = true
+        program = "PumpFun"
+    }
+    
+    buy: PumpBuy {
+        amount = 0.05 SOL
+        slippage = 12%
+        max_retries = 3
+    }
+    
+    sell: [
+        // 阶段1: 紧急止损
+        OneOf[
+            PumpPoolSize < 3.0 => Done PumpSwapSell { amount = 100% },
+            PumpPrice <= entry * 0.5 => Done PumpSell { amount = 100% },
+            migrate => Done PumpSwapSell { amount = 100% }
+        ],
+        
+        // 阶段2: 快速止盈
+        OneOf[
+            PumpPrice >= entry * 2.5 => PumpSell { amount = 40% },
+            timeout(45s) => PumpSell { amount = 20% }
+        ],
+        
+        // 阶段3: 变量赋值
+        peak_price = TopPrice,
+        
+        // 阶段4: 条件判断
+        PumpPrice >= entry * 3.0 => PumpSell { amount = 100% }
+    ]
+}

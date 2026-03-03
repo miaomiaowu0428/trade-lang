@@ -1,0 +1,23 @@
+// 简单追随策略示例
+strategy "simple_follow" {
+    version = "1.0.0"
+    
+    vars {
+        count: Count;
+    }
+    
+    trigger: AddressFollow {
+        addresses = ["addr1", "addr2", "addr3"]
+        threshold = 2
+        in_create_slot = true
+    }
+    
+    buy: PumpBuy {
+        amount = 0.1 SOL
+        slippage = 10%
+    }
+    
+    sell: [
+        PumpPrice >= entry * 2.0 => PumpSell { amount = 100% }
+    ]
+}
